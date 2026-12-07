@@ -19,16 +19,33 @@ type Usecase struct {
 	logger     *slog.Logger
 	observer   observer
 	publisher  publisher
+	updates    positionUpdates
 }
 
-func New(repository tripRepository, tx txManager, logger *slog.Logger, observer observer, publisher publisher) *Usecase {
-	return &Usecase{repository: repository, txManager: tx, logger: logger, observer: observer, publisher: publisher}
+func New(repository tripRepository, tx txManager, logger *slog.Logger, observer observer, publisher publisher, updates positionUpdates) *Usecase {
+	return &Usecase{repository: repository, txManager: tx, logger: logger, observer: observer, publisher: publisher, updates: updates}
 }
 
 func (s *Usecase) Finish(ctx context.Context, id uuid.UUID) (model.Trip, error) {
+	finished, err := s.finishAndNotify(ctx, id)
+	if err != nil {
+		return model.Trip{}, err
+	}
+	s.observer.Completed(ctx)
+	s.logger.InfoContext(ctx, "trip finished", "trip_id", id)
+	s.publisher.PublishCompleted(ctx, finished)
+	return finished, nil
+}
+
+func (s *Usecase) finishAndNotify(ctx context.Context, id uuid.UUID) (model.Trip, error) {
+	release, err := s.updates.Lock(ctx, id)
+	if err != nil {
+		return model.Trip{}, fmt.Errorf("wait to finish trip: %w", err)
+	}
+	defer release()
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	var finished model.Trip
-	err := s.txManager.Do(ctx, func(txCtx context.Context) error {
+	err = s.txManager.Do(ctx, func(txCtx context.Context) error {
 		existing, err := s.repository.GetByID(txCtx, id)
 		if err != nil {
 			return fmt.Errorf("get trip for finish: %w", err)
@@ -53,8 +70,6 @@ func (s *Usecase) Finish(ctx context.Context, id uuid.UUID) (model.Trip, error) 
 	if err != nil {
 		return model.Trip{}, fmt.Errorf("finish trip transaction: %w", err)
 	}
-	s.observer.Completed(ctx)
-	s.logger.InfoContext(ctx, "trip finished", "trip_id", id)
-	s.publisher.PublishCompleted(ctx, finished)
+	s.updates.Finish(id)
 	return finished, nil
 }

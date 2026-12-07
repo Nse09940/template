@@ -42,6 +42,8 @@ make run
 | `POSITION_STALE_AFTER` | `60s` | Время, после которого требуется новая координата |
 | `POSITION_WORKERS` | `4` | Число воркеров отправки пушей |
 | `POSITION_QUEUE_SIZE` | `100` | Вместимость очереди пушей |
+| `POSITION_STREAM_BUFFER` | `32` | Число ожидающих отправки точек в буфере подписчика |
+| `POSITION_STREAM_DRAIN_TIMEOUT` | `1s` | Сколько ждать отправки накопленных точек при завершении поездки |
 | `SHUTDOWN_TIMEOUT` | `10s` | Общий бюджет остановки |
 
 Остальные параметры PostgreSQL, HTTP и OpenTelemetry перечислены в
@@ -62,6 +64,7 @@ gRPC-методы — в [protobuf](contracts/proto/trip/v1/trip_service.proto).
 | `POST /api/v1/trips/{tripId}/finish` | `FinishTrip` | Завершить поездку |
 | `POST /api/v1/trips/{tripId}/positions` | `AddPosition` | Сохранить координату активной поездки |
 | `GET /api/v1/trips/{tripId}/positions` | `ListPositions` | Получить маршрут по `recorded_at`, затем по `id` |
+| — | `WatchTripPositions` | Подписаться на новые точки активной поездки |
 | `GET /health`, `GET /ready` | `grpc.health.v1.Health/Check` | Проверить процесс и доступность транспорта. HTTP `/ready` также проверяет PostgreSQL |
 
 Для идемпотентного создания HTTP принимает заголовок `Idempotency-Key`, а gRPC
@@ -99,6 +102,38 @@ grpcurl -plaintext -d "{\"trip_id\":\"$TRIP_ID\"}" \
   localhost:9091 tripgo.trip.v1.TripService/GetTrip
 curl -fsS -X POST "http://localhost:8080/api/v1/trips/$TRIP_ID/finish"
 ```
+
+### Подписка на координаты
+
+Откройте поток для активной поездки в одном терминале.
+
+```bash
+grpcurl -plaintext -d "{\"trip_id\":\"$TRIP_ID\"}" \
+  localhost:9091 tripgo.trip.v1.TripService/WatchTripPositions
+```
+
+В другом терминале отправьте координату и завершите поездку.
+
+```bash
+recorded_at=$(date -u +%FT%TZ)
+curl -fsS -X POST "http://localhost:8080/api/v1/trips/$TRIP_ID/positions" \
+  -H 'Content-Type: application/json' \
+  -d "{\"coordinates\":{\"latitude\":59.935,\"longitude\":30.335},\"recorded_at\":\"$recorded_at\"}"
+curl -fsS -X POST "http://localhost:8080/api/v1/trips/$TRIP_ID/finish"
+```
+
+Подписка передаёт новые точки после успешного коммита, в том числе при записи
+через `AddPosition`. Историю возвращает `ListPositions`. Для каждой подписки
+есть отдельный буфер. При переполнении сервер завершает этот RPC с
+`RESOURCE_EXHAUSTED`, и остальные подписчики продолжают получать точки.
+При завершении поездки сервер отправляет накопленные точки в пределах
+`POSITION_STREAM_DRAIN_TIMEOUT` и закрывает поток. При отмене запроса сервер
+освобождает подписку, при выключении сервиса завершает оставшиеся потоки с
+`UNAVAILABLE` перед graceful shutdown. Для отсутствующей поездки подписка
+возвращает `NOT_FOUND`, для завершённой — `FAILED_PRECONDITION`.
+
+Подписки хранятся в памяти процесса. Запись и подписка должны попадать
+в один экземпляр TripGo.
 
 ## Kafka
 
@@ -172,6 +207,10 @@ make test-integration  # PostgreSQL и брокер из .env
 повтор в одну партицию, проверяет содержимое DLQ, поездку в БД, лаг и связность
 W3C-контекста. Локальная настройка ЛР № 3 и материалы о пуле воркеров описаны
 в [отчёте по ЛР № 3](docs/lab3/README.md).
+
+Тесты gRPC-подписки проверяют несколько подписчиков, переполнение буфера при
+заблокированной отправке, закрытие при завершении поездки, отмену клиентом и
+остановку сервиса. `goleak` проверяет, что после этих сценариев не остаются горутины.
 
 ## Docker
 

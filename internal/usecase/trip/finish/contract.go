@@ -24,4 +24,8 @@ type (
 	publisher interface {
 		PublishCompleted(ctx context.Context, trip model.Trip)
 	}
+	positionUpdates interface {
+		Lock(ctx context.Context, id uuid.UUID) (release func(), err error)
+		Finish(id uuid.UUID)
+	}
 )

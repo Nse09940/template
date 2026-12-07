@@ -197,3 +197,54 @@ func (mr *MockpublisherMockRecorder) PublishCompleted(ctx, arg1 any) *gomock.Cal
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishCompleted", reflect.TypeOf((*Mockpublisher)(nil).PublishCompleted), ctx, arg1)
 }
+
+// MockpositionUpdates is a mock of positionUpdates interface.
+type MockpositionUpdates struct {
+	ctrl     *gomock.Controller
+	recorder *MockpositionUpdatesMockRecorder
+	isgomock struct{}
+}
+
+// MockpositionUpdatesMockRecorder is the mock recorder for MockpositionUpdates.
+type MockpositionUpdatesMockRecorder struct {
+	mock *MockpositionUpdates
+}
+
+// NewMockpositionUpdates creates a new mock instance.
+func NewMockpositionUpdates(ctrl *gomock.Controller) *MockpositionUpdates {
+	mock := &MockpositionUpdates{ctrl: ctrl}
+	mock.recorder = &MockpositionUpdatesMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpositionUpdates) EXPECT() *MockpositionUpdatesMockRecorder {
+	return m.recorder
+}
+
+// Finish mocks base method.
+func (m *MockpositionUpdates) Finish(id uuid.UUID) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Finish", id)
+}
+
+// Finish indicates an expected call of Finish.
+func (mr *MockpositionUpdatesMockRecorder) Finish(id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Finish", reflect.TypeOf((*MockpositionUpdates)(nil).Finish), id)
+}
+
+// Lock mocks base method.
+func (m *MockpositionUpdates) Lock(ctx context.Context, id uuid.UUID) (func(), error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Lock", ctx, id)
+	ret0, _ := ret[0].(func())
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Lock indicates an expected call of Lock.
+func (mr *MockpositionUpdatesMockRecorder) Lock(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Lock", reflect.TypeOf((*MockpositionUpdates)(nil).Lock), ctx, id)
+}

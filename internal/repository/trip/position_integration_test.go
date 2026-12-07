@@ -16,6 +16,8 @@ import (
 	"github.com/Nse09940/template/internal/infra/postgres/transaction"
 	"github.com/Nse09940/template/internal/model"
 	"github.com/Nse09940/template/internal/usecase/trip/createposition"
+	"github.com/Nse09940/template/internal/usecase/trip/get"
+	"github.com/Nse09940/template/internal/usecase/trip/positionstream"
 )
 
 func TestFindStaleTripsFiltersAndOrdersByLastSeen(t *testing.T) {
@@ -92,7 +94,8 @@ func TestSavePositionCommitsAndRollsBackAtomically(t *testing.T) {
 		t.Fatalf("insert active trip: %v", err)
 	}
 	observer := &positionObserver{}
-	usecase := createposition.New(db.repo, db.tx, observer, observer, func() time.Time {
+	streams := positionstream.New(get.New(db.repo), 4)
+	usecase := createposition.New(db.repo, db.tx, observer, observer, streams, func() time.Time {
 		return value.StartedAt.Add(5 * time.Minute)
 	})
 	latest := value.StartedAt.Add(time.Minute)

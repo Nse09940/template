@@ -85,7 +85,7 @@ func TestTripRPCs(t *testing.T) {
 			t.Run(name+"/"+test.code.String(), func(t *testing.T) {
 				t.Parallel()
 				u := NewMockusecases(gomock.NewController(t))
-				s := rpctrip.New(slog.New(slog.DiscardHandler), u, u, u, u, u)
+				s := rpctrip.New(slog.New(slog.DiscardHandler), u, u, u, u, u, nil)
 				var domainErr error
 				if test.err != nil {
 					domainErr = fmt.Errorf("wrapped: %w", test.err)
@@ -126,7 +126,7 @@ func assertReply(t *testing.T, msg proto.Message, id uuid.UUID, at time.Time) {
 func TestRPCRejectsMissingInputs(t *testing.T) {
 	t.Parallel()
 	u := NewMockusecases(gomock.NewController(t))
-	s := rpctrip.New(slog.New(slog.DiscardHandler), u, u, u, u, u)
+	s := rpctrip.New(slog.New(slog.DiscardHandler), u, u, u, u, u, nil)
 	ctx := t.Context()
 	_, create := s.CreateTrip(ctx, nil)
 	_, get := s.GetTrip(ctx, nil)

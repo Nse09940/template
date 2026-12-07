@@ -4,12 +4,15 @@ import (
 	"context"
 	"log/slog"
 
+	"google.golang.org/grpc"
+
 	tripv1 "github.com/Nse09940/template/internal/generated/trip/v1"
 	"github.com/Nse09940/template/internal/grpc/trip/addposition"
 	"github.com/Nse09940/template/internal/grpc/trip/create"
 	"github.com/Nse09940/template/internal/grpc/trip/finish"
 	"github.com/Nse09940/template/internal/grpc/trip/get"
 	"github.com/Nse09940/template/internal/grpc/trip/listpositions"
+	"github.com/Nse09940/template/internal/grpc/trip/watchpositions"
 )
 
 type Server struct {
@@ -19,6 +22,7 @@ type Server struct {
 	finish *finish.Handler
 	add    *addposition.Handler
 	list   *listpositions.Handler
+	watch  *watchpositions.Handler
 }
 
 func New(
@@ -28,6 +32,7 @@ func New(
 	finishTrip finish.Usecase,
 	addPosition addposition.Usecase,
 	listPositions listpositions.Usecase,
+	watch *watchpositions.Handler,
 ) *Server {
 	return &Server{
 		create: create.New(createTrip, logger),
@@ -35,6 +40,7 @@ func New(
 		finish: finish.New(finishTrip, logger),
 		add:    addposition.New(addPosition, logger),
 		list:   listpositions.New(listPositions, logger),
+		watch:  watch,
 	}
 }
 
@@ -56,4 +62,8 @@ func (s *Server) AddPosition(ctx context.Context, req *tripv1.AddPositionRequest
 
 func (s *Server) ListPositions(ctx context.Context, req *tripv1.ListPositionsRequest) (*tripv1.ListPositionsResponse, error) {
 	return s.list.ListPositions(ctx, req)
+}
+
+func (s *Server) WatchTripPositions(req *tripv1.WatchTripPositionsRequest, stream grpc.ServerStreamingServer[tripv1.Position]) error {
+	return s.watch.WatchTripPositions(req, stream)
 }

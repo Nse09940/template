@@ -12,6 +12,7 @@ service TripService {
   rpc FinishTrip(FinishTripRequest) returns (Trip);
   rpc AddPosition(AddPositionRequest) returns (Position);
   rpc ListPositions(ListPositionsRequest) returns (ListPositionsResponse);
+  rpc WatchTripPositions(WatchTripPositionsRequest) returns (stream Position);
 }
 
 message Coordinates {
@@ -77,4 +78,8 @@ message ListPositionsRequest {
 
 message ListPositionsResponse {
   repeated Position positions = 1;
+}
+
+message WatchTripPositionsRequest {
+  string trip_id = 1;
 }

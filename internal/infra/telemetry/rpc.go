@@ -18,21 +18,20 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-func RPCServerInterceptors(tracer trace.Tracer, meter metric.Meter, logger *slog.Logger) ([]grpc.UnaryServerInterceptor, error) {
+func RPCServerOptions(tracer trace.Tracer, meter metric.Meter, logger *slog.Logger) ([]grpc.ServerOption, error) {
 	duration, err := meter.Float64Histogram("rpc.server.duration", metric.WithUnit("s"))
 	if err != nil {
 		return nil, err
 	}
-	return []grpc.UnaryServerInterceptor{
-		traceRPC(tracer), measureRPC(duration), logRPC(logger), recoverRPC(logger),
+	return []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(traceRPC(tracer), measureRPC(duration), logRPC(logger), recoverRPC(logger)),
+		grpc.ChainStreamInterceptor(observeStream(tracer, duration, logger)),
 	}, nil
 }
 
 func traceRPC(tracer trace.Tracer) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
-		md, _ := metadata.FromIncomingContext(ctx)
-		ctx = propagation.TraceContext{}.Extract(ctx, metadataCarrier(md))
-		ctx, span := tracer.Start(ctx, strings.TrimPrefix(info.FullMethod, "/"), trace.WithSpanKind(trace.SpanKindServer))
+		ctx, span := startServerSpan(ctx, tracer, info.FullMethod)
 		defer span.End()
 		reply, err := next(ctx, req)
 		recordRPCStatus(span, err)
@@ -59,13 +58,43 @@ func logRPC(logger *slog.Logger) grpc.UnaryServerInterceptor {
 
 func recoverRPC(logger *slog.Logger) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (reply any, err error) {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				logger.ErrorContext(ctx, "gRPC handler panic", "panic", recovered, "stack", string(debug.Stack()))
-				err = status.Error(codes.Internal, "an internal error occurred")
-			}
-		}()
+		defer recoverHandler(ctx, logger, &err)
 		return next(ctx, req)
+	}
+}
+
+func observeStream(tracer trace.Tracer, duration metric.Float64Histogram, logger *slog.Logger) grpc.StreamServerInterceptor {
+	return func(server any, stream grpc.ServerStream, info *grpc.StreamServerInfo, next grpc.StreamHandler) (err error) {
+		ctx, span := startServerSpan(stream.Context(), tracer, info.FullMethod)
+		started := time.Now()
+		defer func() {
+			recordRPCStatus(span, err)
+			recordRPCDuration(ctx, duration, started, info.FullMethod, err)
+			logger.DebugContext(ctx, "gRPC stream completed", "method", info.FullMethod, "grpc_code", status.Code(err).String())
+			span.End()
+		}()
+		defer recoverHandler(ctx, logger, &err)
+		return next(server, streamContext{ServerStream: stream, ctx: ctx})
+	}
+}
+
+type streamContext struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s streamContext) Context() context.Context { return s.ctx }
+
+func startServerSpan(ctx context.Context, tracer trace.Tracer, method string) (context.Context, trace.Span) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	ctx = propagation.TraceContext{}.Extract(ctx, metadataCarrier(md))
+	return tracer.Start(ctx, strings.TrimPrefix(method, "/"), trace.WithSpanKind(trace.SpanKindServer))
+}
+
+func recoverHandler(ctx context.Context, logger *slog.Logger, err *error) {
+	if recovered := recover(); recovered != nil {
+		logger.ErrorContext(ctx, "gRPC handler panic", "panic", recovered, "stack", string(debug.Stack()))
+		*err = status.Error(codes.Internal, "an internal error occurred")
 	}
 }
 

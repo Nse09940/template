@@ -29,6 +29,8 @@ type Config struct {
 	PositionStaleAfter    time.Duration
 	PositionWorkers       int
 	PositionQueueSize     int
+	PositionStreamBuffer  int
+	PositionStreamDrain   time.Duration
 	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
 
@@ -122,7 +124,18 @@ func (cfg *Config) loadPositions() error {
 	if cfg.PushGRPCAddr, err = required("PUSH_GRPC_ADDR"); err != nil {
 		return err
 	}
-	cfg.PushRequestTimeout, err = durationWithDefault("PUSH_REQUEST_TIMEOUT", "1s")
+	if cfg.PushRequestTimeout, err = durationWithDefault("PUSH_REQUEST_TIMEOUT", "1s"); err != nil {
+		return err
+	}
+	return cfg.loadPositionStream()
+}
+
+func (cfg *Config) loadPositionStream() error {
+	var err error
+	if cfg.PositionStreamBuffer, err = positiveInt("POSITION_STREAM_BUFFER", "32"); err != nil {
+		return err
+	}
+	cfg.PositionStreamDrain, err = durationWithDefault("POSITION_STREAM_DRAIN_TIMEOUT", "1s")
 	return err
 }
 

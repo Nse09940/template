@@ -24,6 +24,7 @@ import (
 	"github.com/Nse09940/template/internal/generated"
 	tripv1 "github.com/Nse09940/template/internal/generated/trip/v1"
 	rpctrip "github.com/Nse09940/template/internal/grpc/trip"
+	"github.com/Nse09940/template/internal/grpc/trip/watchpositions"
 	transport "github.com/Nse09940/template/internal/http"
 	"github.com/Nse09940/template/internal/http/middleware"
 	createhandler "github.com/Nse09940/template/internal/http/trip/create"
@@ -41,6 +42,7 @@ import (
 	finishusecase "github.com/Nse09940/template/internal/usecase/trip/finish"
 	getusecase "github.com/Nse09940/template/internal/usecase/trip/get"
 	listpositionsusecase "github.com/Nse09940/template/internal/usecase/trip/listpositions"
+	"github.com/Nse09940/template/internal/usecase/trip/positionstream"
 	"github.com/Nse09940/template/internal/worker/positions"
 )
 
@@ -51,6 +53,7 @@ type Container struct {
 	rpcAddr   string
 	pool      *pgxpool.Pool
 	positions *positions.Pool
+	streams   *positionstream.Hub
 	push      *push.Client
 	producer  *kafka.Producer
 	commands  *kafka.Consumer
@@ -110,10 +113,12 @@ func (c *Container) configure(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	get := getusecase.New(repo)
-	finish := finishusecase.New(repo, tx, c.logger, c.telemetry, publisher)
-	createPosition := createpositionusecase.New(repo, tx, c.positions, c.telemetry, time.Now)
+	c.streams = positionstream.New(get, cfg.PositionStreamBuffer)
+	finish := finishusecase.New(repo, tx, c.logger, c.telemetry, publisher, c.streams)
+	createPosition := createpositionusecase.New(repo, tx, c.positions, c.telemetry, c.streams, time.Now)
 	listPositions := listpositionsusecase.New(repo)
-	rpc := rpctrip.New(c.logger, create, get, finish, createPosition, listPositions)
+	watch := watchpositions.New(c.streams, cfg.PositionStreamDrain, c.logger)
+	rpc := rpctrip.New(c.logger, create, get, finish, createPosition, listPositions, watch)
 	if err := c.configureRPC(cfg.GRPCAddr, rpc); err != nil {
 		return err
 	}
@@ -136,7 +141,7 @@ func (c *Container) configure(ctx context.Context, cfg config.Config) error {
 }
 
 func (c *Container) configureRPC(addr string, service *rpctrip.Server) error {
-	interceptors, err := telemetry.RPCServerInterceptors(
+	options, err := telemetry.RPCServerOptions(
 		c.telemetry.TracerProvider.Tracer("trip-service/grpc"),
 		c.telemetry.MeterProvider.Meter("trip-service/grpc"), c.logger,
 	)
@@ -144,7 +149,7 @@ func (c *Container) configureRPC(addr string, service *rpctrip.Server) error {
 		return fmt.Errorf("configure gRPC middleware: %w", err)
 	}
 	c.rpcAddr = addr
-	c.rpc = grpc.NewServer(grpc.ChainUnaryInterceptor(interceptors...))
+	c.rpc = grpc.NewServer(options...)
 	tripv1.RegisterTripServiceServer(c.rpc, service)
 	c.rpcHealth = health.NewServer()
 	c.rpcHealth.SetServingStatus(tripv1.TripService_ServiceDesc.ServiceName, healthv1.HealthCheckResponse_SERVING)
@@ -268,6 +273,9 @@ func (c *Container) Close(ctx context.Context) error {
 }
 
 func (c *Container) stopServers(ctx context.Context) error {
+	if c.streams != nil {
+		c.streams.Shutdown()
+	}
 	rpcDone := make(chan error, 1)
 	go func() {
 		if c.rpc == nil {
