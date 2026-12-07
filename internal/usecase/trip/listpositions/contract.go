@@ -11,5 +11,5 @@ import (
 
 type tripRepository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (model.Trip, error)
-	ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.Position, error)
+	ListPositions(ctx context.Context, tripID uuid.UUID, filter model.PositionFilter) ([]model.Position, error)
 }

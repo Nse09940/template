@@ -39,6 +39,7 @@ func TestFinish(t *testing.T) {
 			repo := NewMocktripRepository(ctrl)
 			tx := NewMocktxManager(ctrl)
 			observer := NewMockobserver(ctrl)
+			publisher := NewMockpublisher(ctrl)
 			id := uuid.New()
 			ctx := context.Background()
 			repo.EXPECT().GetByID(gomock.Any(), id).Return(model.Trip{ID: id, Status: tt.status}, tt.fetchErr)
@@ -58,8 +59,11 @@ func TestFinish(t *testing.T) {
 			}
 			if tt.wantErr == nil {
 				observer.EXPECT().Completed(ctx)
+				publisher.EXPECT().PublishCompleted(ctx, gomock.Cond(func(value model.Trip) bool {
+					return value.ID == id && value.Status == trip.StatusCompleted && value.FinishedAt != nil
+				}))
 			}
-			got, err := finish.New(repo, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), observer).Finish(ctx, id)
+			got, err := finish.New(repo, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), observer, publisher).Finish(ctx, id)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error=%v want=%v", err, tt.wantErr)
 			}

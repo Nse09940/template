@@ -19,4 +19,9 @@ type tripRepository interface {
 type txManager interface {
 	Do(ctx context.Context, fn func(context.Context) error) error
 }
-type observer interface{ Completed(context.Context) }
+type (
+	observer  interface{ Completed(context.Context) }
+	publisher interface {
+		PublishCompleted(ctx context.Context, trip model.Trip)
+	}
+)

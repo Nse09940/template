@@ -13,6 +13,7 @@ import (
 
 type tripRepository interface {
 	Insert(ctx context.Context, trip model.Trip) error
+	ReserveCommand(ctx context.Context, commandID, tripID uuid.UUID) (bool, error)
 	InsertStatusHistory(
 		ctx context.Context,
 		tripID uuid.UUID,

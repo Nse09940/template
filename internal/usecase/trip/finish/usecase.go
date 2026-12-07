@@ -18,10 +18,11 @@ type Usecase struct {
 	txManager  txManager
 	logger     *slog.Logger
 	observer   observer
+	publisher  publisher
 }
 
-func New(repository tripRepository, tx txManager, logger *slog.Logger, observer observer) *Usecase {
-	return &Usecase{repository: repository, txManager: tx, logger: logger, observer: observer}
+func New(repository tripRepository, tx txManager, logger *slog.Logger, observer observer, publisher publisher) *Usecase {
+	return &Usecase{repository: repository, txManager: tx, logger: logger, observer: observer, publisher: publisher}
 }
 
 func (s *Usecase) Finish(ctx context.Context, id uuid.UUID) (model.Trip, error) {
@@ -54,5 +55,6 @@ func (s *Usecase) Finish(ctx context.Context, id uuid.UUID) (model.Trip, error) 
 	}
 	s.observer.Completed(ctx)
 	s.logger.InfoContext(ctx, "trip finished", "trip_id", id)
+	s.publisher.PublishCompleted(ctx, finished)
 	return finished, nil
 }

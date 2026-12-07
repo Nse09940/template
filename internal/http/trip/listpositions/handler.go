@@ -7,6 +7,7 @@ import (
 	"github.com/Nse09940/template/internal/generated"
 	"github.com/Nse09940/template/internal/http/respond"
 	"github.com/Nse09940/template/internal/http/trip/convert"
+	"github.com/Nse09940/template/internal/model"
 )
 
 type Handler struct {
@@ -19,7 +20,7 @@ func New(u usecase, logger *slog.Logger) *Handler {
 }
 
 func (h *Handler) ListTripPositions(w http.ResponseWriter, r *http.Request, id api.TripId) {
-	found, err := h.usecase.List(r.Context(), id)
+	found, err := h.usecase.List(r.Context(), id, model.PositionFilter{})
 	if err != nil {
 		h.response.Error(w, r, err)
 		return

@@ -136,7 +136,8 @@ CREATE INDEX trip_positions_trip_recorded_idx
 ```sql
 CREATE TABLE processed_commands (
     command_id   UUID PRIMARY KEY,
-    trip_id      UUID NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    trip_id      UUID NOT NULL REFERENCES trips(id) ON DELETE CASCADE
+                 DEFERRABLE INITIALLY DEFERRED,
     processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -144,8 +145,9 @@ CREATE INDEX processed_commands_processed_at_idx
     ON processed_commands (processed_at);
 ```
 
-`command_id` — первичный ключ: попытка вставить его второй раз даст конфликт, по
-нему и отличают повтор. Вставка идёт в одной транзакции с созданием поездки.
+`command_id` — первичный ключ. Конфликт означает повторную доставку.
+Сервис сначала резервирует идентификатор команды, затем создаёт поездку и её
+историю в той же транзакции. Внешний ключ проверяется при коммите.
 
 ---
 

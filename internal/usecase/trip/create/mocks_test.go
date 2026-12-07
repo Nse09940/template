@@ -116,6 +116,21 @@ func (mr *MocktripRepositoryMockRecorder) InsertStatusHistory(ctx, tripID, fromS
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "InsertStatusHistory", reflect.TypeOf((*MocktripRepository)(nil).InsertStatusHistory), ctx, tripID, fromStatus, toStatus, reason, changedAt)
 }
 
+// ReserveCommand mocks base method.
+func (m *MocktripRepository) ReserveCommand(ctx context.Context, commandID, tripID uuid.UUID) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReserveCommand", ctx, commandID, tripID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReserveCommand indicates an expected call of ReserveCommand.
+func (mr *MocktripRepositoryMockRecorder) ReserveCommand(ctx, commandID, tripID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReserveCommand", reflect.TypeOf((*MocktripRepository)(nil).ReserveCommand), ctx, commandID, tripID)
+}
+
 // TryReserveCreateIdempotency mocks base method.
 func (m *MocktripRepository) TryReserveCreateIdempotency(ctx context.Context, key uuid.UUID, requestHash []byte, tripID uuid.UUID, createdAt, expiresAt time.Time) (bool, error) {
 	m.ctrl.T.Helper()

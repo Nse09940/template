@@ -148,7 +148,7 @@ func assertLastPosition(t *testing.T, db database, tripID uuid.UUID, want time.T
 
 func assertRoute(t *testing.T, db database, tripID uuid.UUID, want []model.Position) {
 	t.Helper()
-	got, err := db.repo.ListPositions(t.Context(), tripID)
+	got, err := db.repo.ListPositions(t.Context(), tripID, model.PositionFilter{})
 	if err != nil {
 		t.Fatalf("list trip positions: %v", err)
 	}
