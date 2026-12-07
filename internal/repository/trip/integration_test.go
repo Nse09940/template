@@ -26,6 +26,8 @@ import (
 	repository "github.com/Nse09940/template/internal/repository/trip"
 	"github.com/Nse09940/template/internal/usecase/trip/create"
 	"github.com/Nse09940/template/internal/usecase/trip/finish"
+	"github.com/Nse09940/template/internal/usecase/trip/get"
+	"github.com/Nse09940/template/internal/usecase/trip/positionstream"
 )
 
 type database struct {
@@ -41,7 +43,9 @@ type businessObserver struct {
 	completed atomic.Int64
 }
 
-func (o *businessObserver) Created(context.Context)   { o.created.Add(1) }
+func (o *businessObserver) Created(context.Context)                    { o.created.Add(1) }
+func (*businessObserver) PublishCompleted(context.Context, model.Trip) {}
+
 func (o *businessObserver) Completed(context.Context) { o.completed.Add(1) }
 
 func newDatabase(t *testing.T) database {
@@ -381,10 +385,12 @@ func TestConcurrentFinishesCommitOneTransition(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create active trip: %v", err)
 	}
-	usecase := finish.New(db.repo, db.tx, db.logger, db.observer)
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for range 2 {
+		// Separate service instances still contend on the PostgreSQL row.
+		streams := positionstream.New(get.New(db.repo), 4)
+		usecase := finish.New(db.repo, db.tx, db.logger, db.observer, db.observer, streams)
 		go func() {
 			<-start
 			_, err := usecase.Finish(t.Context(), value.ID)

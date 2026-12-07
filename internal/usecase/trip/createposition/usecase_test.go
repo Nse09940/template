@@ -30,7 +30,7 @@ func TestSaveRejectsInvalidPosition(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			usecase := createposition.New(NewMocktripRepository(ctrl), NewMocktxManager(ctrl),
-				NewMockpendingRequests(ctrl), NewMockobserver(ctrl), func() time.Time { return now })
+				NewMockpendingRequests(ctrl), NewMockobserver(ctrl), NewMockpositionUpdates(ctrl), func() time.Time { return now })
 			_, err := usecase.Save(t.Context(), model.Position{
 				TripID: uuid.New(), Coordinates: tt.coordinates, RecordedAt: tt.at,
 			})
@@ -73,22 +73,30 @@ func TestSavePositionTransaction(t *testing.T) {
 			manager := NewMocktxManager(ctrl)
 			pending := NewMockpendingRequests(ctrl)
 			observer := NewMockobserver(ctrl)
+			updates := NewMockpositionUpdates(ctrl)
 			ctx := t.Context()
 			txCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			committed := false
+			locked := true
+			lock := updates.EXPECT().Lock(ctx, tripID).Return(func() { locked = false }, nil)
 			manager.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, within func(context.Context) error) error {
 				if err := within(txCtx); err != nil {
 					return err
 				}
 				committed = tt.commitErr == nil
 				return tt.commitErr
-			})
+			}).After(lock)
 			update := repo.EXPECT().UpdateLastPositionAt(txCtx, tripID, expected.RecordedAt).Return(tt.updateErr)
 			if tt.updateErr == nil {
 				repo.EXPECT().InsertPosition(txCtx, expected).After(update).Return(saved, tt.insertErr)
 			}
 			if tt.wantErr == nil {
+				updates.EXPECT().Publish(saved).Do(func(model.Position) {
+					if !committed || !locked {
+						t.Error("published outside the committed trip write")
+					}
+				})
 				pending.EXPECT().Cancel(tripID).Do(func(uuid.UUID) {
 					if !committed {
 						t.Error("cancelled before commit")
@@ -100,8 +108,11 @@ func TestSavePositionTransaction(t *testing.T) {
 					}
 				})
 			}
-			usecase := createposition.New(repo, manager, pending, observer, func() time.Time { return now })
+			usecase := createposition.New(repo, manager, pending, observer, updates, func() time.Time { return now })
 			result, err := usecase.Save(ctx, input)
+			if locked {
+				t.Error("trip write was not released")
+			}
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error=%v, want %v", err, tt.wantErr)
 			}

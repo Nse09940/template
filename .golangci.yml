@@ -59,14 +59,21 @@ linters:
               desc: домен не знает про телеметрию
             - pkg: github.com/Nse09940/template/internal/generated
               desc: домен не знает про OpenAPI
-        http:
+        transport:
           files:
             - "**/internal/http/**"
+            - "**/internal/grpc/**"
           deny:
             - pkg: github.com/Nse09940/template/internal/repository
               desc: транспорт работает через usecase
             - pkg: github.com/Nse09940/template/internal/infra
               desc: транспорт получает инфраструктуру через интерфейсы
+        consumer:
+          files:
+            - "**/internal/consumer/**"
+          deny:
+            - pkg: github.com/Nse09940/template/internal/repository
+              desc: обработчик команд работает через usecase
         usecase:
           files:
             - "**/internal/usecase/**"

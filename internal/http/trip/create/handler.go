@@ -33,30 +33,13 @@ func (h *Handler) CreateTrip(
 		return
 	}
 
-	value := trip.Trip{
-		UserID:     body.UserId,
-		DriverID:   body.DriverId,
-		StartPoint: trip.Coordinates(body.StartPoint),
-		EndPoint:   trip.Coordinates(body.EndPoint),
-		Price:      body.Price,
-	}
-	if err := value.Validate(); err != nil {
-		h.response.Error(w, r, err)
-		return
-	}
 	result, err := h.usecase.Create(r.Context(), model.CreateInput{
 		UserID:         body.UserId,
 		DriverID:       body.DriverId,
 		IdempotencyKey: params.IdempotencyKey,
-		StartPoint: model.Coordinates{
-			Latitude:  body.StartPoint.Latitude,
-			Longitude: body.StartPoint.Longitude,
-		},
-		EndPoint: model.Coordinates{
-			Latitude:  body.EndPoint.Latitude,
-			Longitude: body.EndPoint.Longitude,
-		},
-		Price: body.Price,
+		StartPoint:     model.Coordinates(body.StartPoint),
+		EndPoint:       model.Coordinates(body.EndPoint),
+		Price:          body.Price,
 	})
 	if err != nil {
 		h.response.Error(w, r, err)

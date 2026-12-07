@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -13,6 +14,7 @@ type Config struct {
 	HTTPReadHeaderTimeout time.Duration
 	HTTPWriteTimeout      time.Duration
 	HTTPIdleTimeout       time.Duration
+	GRPCAddr              string
 	LogLevel              string
 	ShutdownTimeout       time.Duration
 
@@ -27,8 +29,18 @@ type Config struct {
 	PositionStaleAfter    time.Duration
 	PositionWorkers       int
 	PositionQueueSize     int
-	PushHTTPURL           string
+	PositionStreamBuffer  int
+	PositionStreamDrain   time.Duration
+	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
+
+	BrokerBrokers        []string
+	BrokerRequestTimeout time.Duration
+	TripEventsTopic      string
+	TripCommandsTopic    string
+	TripCommandsDLQTopic string
+	ConsumerGroup        string
+	ConsumerWorkers      int
 }
 
 func Load() (Config, error) {
@@ -36,6 +48,9 @@ func Load() (Config, error) {
 	var err error
 
 	if cfg.HTTPAddr, err = required("HTTP_ADDR"); err != nil {
+		return Config{}, err
+	}
+	if cfg.GRPCAddr, err = required("GRPC_ADDR"); err != nil {
 		return Config{}, err
 	}
 	if cfg.HTTPReadTimeout, err = duration("HTTP_READ_TIMEOUT"); err != nil {
@@ -86,6 +101,9 @@ func Load() (Config, error) {
 	if err := cfg.loadPositions(); err != nil {
 		return Config{}, err
 	}
+	if err := cfg.loadBroker(); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
@@ -103,10 +121,56 @@ func (cfg *Config) loadPositions() error {
 	if cfg.PositionQueueSize, err = positiveInt("POSITION_QUEUE_SIZE", "100"); err != nil {
 		return err
 	}
-	if cfg.PushHTTPURL, err = required("PUSH_HTTP_URL"); err != nil {
+	if cfg.PushGRPCAddr, err = required("PUSH_GRPC_ADDR"); err != nil {
 		return err
 	}
-	cfg.PushRequestTimeout, err = durationWithDefault("PUSH_REQUEST_TIMEOUT", "1s")
+	if cfg.PushRequestTimeout, err = durationWithDefault("PUSH_REQUEST_TIMEOUT", "1s"); err != nil {
+		return err
+	}
+	return cfg.loadPositionStream()
+}
+
+func (cfg *Config) loadPositionStream() error {
+	var err error
+	if cfg.PositionStreamBuffer, err = positiveInt("POSITION_STREAM_BUFFER", "32"); err != nil {
+		return err
+	}
+	cfg.PositionStreamDrain, err = durationWithDefault("POSITION_STREAM_DRAIN_TIMEOUT", "1s")
+	return err
+}
+
+func (cfg *Config) loadBroker() error {
+	brokers, err := required("BROKER_BROKERS")
+	if err != nil {
+		return err
+	}
+	for broker := range strings.SplitSeq(brokers, ",") {
+		addr := strings.TrimSpace(broker)
+		if addr == "" {
+			return fmt.Errorf("BROKER_BROKERS contains an empty address")
+		}
+		cfg.BrokerBrokers = append(cfg.BrokerBrokers, addr)
+	}
+	if cfg.BrokerRequestTimeout, err = duration("BROKER_REQUEST_TIMEOUT"); err != nil {
+		return err
+	}
+	if cfg.TripEventsTopic, err = required("TRIP_EVENTS_TOPIC"); err != nil {
+		return err
+	}
+	if cfg.TripCommandsTopic, err = required("TRIP_COMMANDS_TOPIC"); err != nil {
+		return err
+	}
+	if cfg.TripCommandsDLQTopic, err = required("TRIP_COMMANDS_DLQ_TOPIC"); err != nil {
+		return err
+	}
+	if cfg.TripEventsTopic == cfg.TripCommandsTopic || cfg.TripEventsTopic == cfg.TripCommandsDLQTopic ||
+		cfg.TripCommandsTopic == cfg.TripCommandsDLQTopic {
+		return fmt.Errorf("events, commands and DLQ topics must be distinct")
+	}
+	if cfg.ConsumerGroup, err = required("CONSUMER_GROUP"); err != nil {
+		return err
+	}
+	cfg.ConsumerWorkers, err = positiveInt("CONSUMER_WORKERS", "4")
 	return err
 }
 
