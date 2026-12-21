@@ -13,6 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
+	model "github.com/Nse09940/template/internal/model"
 	kgo "github.com/twmb/franz-go/pkg/kgo"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -53,4 +54,42 @@ func (m *Mockbroker) Publish(ctx context.Context, record *kgo.Record) error {
 func (mr *MockbrokerMockRecorder) Publish(ctx, record any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Publish", reflect.TypeOf((*Mockbroker)(nil).Publish), ctx, record)
+}
+
+// MockoutboxStore is a mock of outboxStore interface.
+type MockoutboxStore struct {
+	ctrl     *gomock.Controller
+	recorder *MockoutboxStoreMockRecorder
+	isgomock struct{}
+}
+
+// MockoutboxStoreMockRecorder is the mock recorder for MockoutboxStore.
+type MockoutboxStoreMockRecorder struct {
+	mock *MockoutboxStore
+}
+
+// NewMockoutboxStore creates a new mock instance.
+func NewMockoutboxStore(ctrl *gomock.Controller) *MockoutboxStore {
+	mock := &MockoutboxStore{ctrl: ctrl}
+	mock.recorder = &MockoutboxStoreMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockoutboxStore) EXPECT() *MockoutboxStoreMockRecorder {
+	return m.recorder
+}
+
+// Enqueue mocks base method.
+func (m *MockoutboxStore) Enqueue(ctx context.Context, event model.OutboxEvent) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Enqueue", ctx, event)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Enqueue indicates an expected call of Enqueue.
+func (mr *MockoutboxStoreMockRecorder) Enqueue(ctx, event any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Enqueue", reflect.TypeOf((*MockoutboxStore)(nil).Enqueue), ctx, event)
 }

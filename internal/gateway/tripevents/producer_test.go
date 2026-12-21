@@ -14,13 +14,14 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/mock/gomock"
 
 	"github.com/Nse09940/template/internal/infra/kafka"
 	"github.com/Nse09940/template/internal/model"
 )
 
-func TestPublishCompleted(t *testing.T) {
+func TestTripCompletedEventSurvivesQueueAndPublish(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		result string
@@ -35,15 +36,36 @@ func TestPublishCompleted(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 			var log bytes.Buffer
-			broker := NewMockbroker(gomock.NewController(t))
-			producer, err := New(broker, topic, slog.New(slog.NewJSONHandler(&log, nil)), mp.Meter("test"))
+			ctrl := gomock.NewController(t)
+			broker := NewMockbroker(ctrl)
+			store := NewMockoutboxStore(ctrl)
+			producer, err := New(broker, store, topic, slog.New(slog.NewJSONHandler(&log, nil)), mp.Meter("test"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			started := time.Date(2026, 8, 24, 12, 0, 0, 0, time.FixedZone("test", 3*60*60))
 			finished := started.Add(time.Minute)
 			trip := model.Trip{ID: uuid.New(), UserID: uuid.New(), DriverID: uuid.New(), Price: 1450, StartedAt: started, FinishedAt: &finished}
-			broker.EXPECT().Publish(t.Context(), gomock.Any()).DoAndReturn(func(_ context.Context, record *kgo.Record) error {
+			parent := trace.NewSpanContext(trace.SpanContextConfig{
+				TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled,
+			})
+			traceCtx := trace.ContextWithSpanContext(t.Context(), parent)
+			var queued model.OutboxEvent
+			store.EXPECT().Enqueue(traceCtx, gomock.Any()).DoAndReturn(func(_ context.Context, event model.OutboxEvent) error {
+				queued = event
+				return nil
+			})
+			if err := producer.EnqueueCompleted(traceCtx, trip); err != nil {
+				t.Fatal(err)
+			}
+			if queued.AggregateType != "trip" || queued.AggregateID != trip.ID || queued.ID == uuid.Nil || queued.CreatedAt.IsZero() {
+				t.Fatalf("unexpected outbox row: %+v", queued)
+			}
+			broker.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, record *kgo.Record) error {
+				got := trace.SpanContextFromContext(ctx)
+				if got.TraceID() != parent.TraceID() || got.SpanID() != parent.SpanID() {
+					t.Fatalf("publish parent = %v, want %v", got, parent)
+				}
 				var event tripCompletedEvent
 				if err := json.Unmarshal(record.Value, &event); err != nil {
 					t.Fatal(err)
@@ -51,7 +73,7 @@ func TestPublishCompleted(t *testing.T) {
 				headers := kafka.Headers{Record: record}
 				if record.Topic != topic || string(record.Key) != trip.ID.String() ||
 					headers.Get("event_type") != "trip.completed" || headers.Get("content-type") != "application/json" ||
-					headers.Get("event_id") != event.EventID.String() || event.EventID == uuid.Nil {
+					headers.Get("event_id") != queued.ID.String() || event.EventID != queued.ID {
 					t.Fatalf("unexpected record: %+v", record)
 				}
 				if event.TripID != trip.ID || event.UserID != trip.UserID || event.DriverID != trip.DriverID ||
@@ -61,7 +83,9 @@ func TestPublishCompleted(t *testing.T) {
 				}
 				return test.err
 			})
-			producer.PublishCompleted(t.Context(), trip)
+			if err := producer.Publish(t.Context(), queued); !errors.Is(err, test.err) {
+				t.Fatalf("publish error = %v, want %v", err, test.err)
+			}
 			if (test.err != nil) != strings.Contains(log.String(), `"level":"ERROR"`) {
 				t.Fatalf("unexpected log: %s", &log)
 			}

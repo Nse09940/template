@@ -35,7 +35,9 @@ import (
 	"github.com/Nse09940/template/internal/infra/kafka"
 	"github.com/Nse09940/template/internal/infra/postgres"
 	"github.com/Nse09940/template/internal/infra/postgres/transaction"
+	"github.com/Nse09940/template/internal/infra/retry"
 	"github.com/Nse09940/template/internal/infra/telemetry"
+	outboxrepo "github.com/Nse09940/template/internal/repository/outbox"
 	repository "github.com/Nse09940/template/internal/repository/trip"
 	createusecase "github.com/Nse09940/template/internal/usecase/trip/create"
 	createpositionusecase "github.com/Nse09940/template/internal/usecase/trip/createposition"
@@ -43,6 +45,7 @@ import (
 	getusecase "github.com/Nse09940/template/internal/usecase/trip/get"
 	listpositionsusecase "github.com/Nse09940/template/internal/usecase/trip/listpositions"
 	"github.com/Nse09940/template/internal/usecase/trip/positionstream"
+	"github.com/Nse09940/template/internal/worker/outbox"
 	"github.com/Nse09940/template/internal/worker/positions"
 )
 
@@ -57,6 +60,7 @@ type Container struct {
 	push      *push.Client
 	producer  *kafka.Producer
 	commands  *kafka.Consumer
+	outbox    *outbox.Worker
 	lag       metric.Registration
 	telemetry *telemetry.Telemetry
 	logger    *slog.Logger
@@ -108,13 +112,14 @@ func (c *Container) configure(ctx context.Context, cfg config.Config) error {
 	}
 	tx := transaction.NewTxManager(c.pool, cfg.DatabaseQueryTimeout, c.logger)
 	create := createusecase.New(repo, tx, c.logger, c.telemetry)
-	publisher, err := c.configureBroker(cfg, create)
+	outgoing := outboxrepo.New(c.pool, cfg.DatabaseQueryTimeout)
+	events, err := c.configureBroker(cfg, create, outgoing)
 	if err != nil {
 		return err
 	}
 	get := getusecase.New(repo)
 	c.streams = positionstream.New(get, cfg.PositionStreamBuffer)
-	finish := finishusecase.New(repo, tx, c.logger, c.telemetry, publisher, c.streams)
+	finish := finishusecase.New(repo, tx, c.logger, c.telemetry, events, c.streams)
 	createPosition := createpositionusecase.New(repo, tx, c.positions, c.telemetry, c.streams, time.Now)
 	listPositions := listpositionsusecase.New(repo)
 	watch := watchpositions.New(c.streams, cfg.PositionStreamDrain, c.logger)
@@ -158,11 +163,16 @@ func (c *Container) configureRPC(addr string, service *rpctrip.Server) error {
 	return nil
 }
 
-func (c *Container) configureBroker(cfg config.Config, create *createusecase.Usecase) (*tripevents.Producer, error) {
+func (c *Container) configureBroker(
+	cfg config.Config, create *createusecase.Usecase, outgoing *outboxrepo.Repository,
+) (*tripevents.Producer, error) {
 	meter := c.telemetry.MeterProvider.Meter("trip-service/kafka")
 	tracer := c.telemetry.TracerProvider.Tracer("trip-service/kafka")
-	var err error
-	c.producer, err = kafka.NewProducer(cfg.BrokerBrokers, cfg.BrokerRequestTimeout, tracer, meter)
+	retries, err := retry.New(cfg.BrokerRetry, "kafka.publish", meter)
+	if err != nil {
+		return nil, err
+	}
+	c.producer, err = kafka.NewProducer(cfg.BrokerBrokers, cfg.BrokerRequestTimeout, cfg.BrokerAttemptTimeout, retries, tracer, meter)
 	if err != nil {
 		return nil, err
 	}
@@ -179,18 +189,37 @@ func (c *Container) configureBroker(cfg config.Config, create *createusecase.Use
 	if err != nil {
 		return nil, err
 	}
-	return tripevents.New(c.producer, cfg.TripEventsTopic, c.logger, meter)
+	events, err := tripevents.New(c.producer, outgoing, cfg.TripEventsTopic, c.logger, meter)
+	if err != nil {
+		return nil, err
+	}
+	batchTx := transaction.NewTxManager(c.pool, cfg.OutboxTxTimeout, c.logger)
+	c.outbox, err = outbox.New(outbox.Config{PollInterval: cfg.OutboxPollInterval, BatchSize: cfg.OutboxBatchSize},
+		outgoing, batchTx, events, retries, c.logger, meter)
+	if err != nil {
+		return nil, fmt.Errorf("configure outbox publisher: %w", err)
+	}
+	return events, nil
 }
 
 func (c *Container) configurePositionPolling(cfg config.Config, repo *repository.Repository) error {
+	meter := c.telemetry.MeterProvider.Meter("trip-service/push")
 	interceptor, err := telemetry.RPCClientInterceptor(
 		c.telemetry.TracerProvider.Tracer("trip-service/push"),
-		c.telemetry.MeterProvider.Meter("trip-service/push"),
+		meter,
 	)
 	if err != nil {
 		return fmt.Errorf("configure Push Service middleware: %w", err)
 	}
-	c.push, err = push.New(cfg.PushGRPCAddr, cfg.PushRequestTimeout, interceptor)
+	retries, err := retry.New(cfg.PushRetry, "push.request_position", meter)
+	if err != nil {
+		return err
+	}
+	c.push, err = push.New(cfg.PushGRPCAddr, push.Config{
+		RequestTimeout: cfg.PushRequestTimeout, AttemptTimeout: cfg.PushAttemptTimeout,
+		RateRPS: cfg.PushRateRPS, RateBurst: cfg.PushRateBurst,
+		BreakerFailures: cfg.PushBreakerFailures, BreakerOpen: cfg.PushBreakerOpen, BreakerSuccesses: cfg.PushBreakerSuccesses,
+	}, retries, meter, interceptor)
 	if err != nil {
 		return fmt.Errorf("configure Push Service: %w", err)
 	}
@@ -223,6 +252,7 @@ func (c *Container) Run(ctx context.Context) error {
 	background := context.WithoutCancel(ctx)
 	c.positions.Start(background)
 	c.commands.Start(background)
+	c.outbox.Start(background)
 	failures := make(chan error, 2)
 	go func() {
 		c.logger.InfoContext(ctx, "HTTP server started", "address", httpListener.Addr())
@@ -252,6 +282,11 @@ func (c *Container) Close(ctx context.Context) error {
 	if c.positions != nil {
 		if err := c.positions.Shutdown(ctx); err != nil {
 			closeErr = errors.Join(closeErr, fmt.Errorf("shutdown position polling: %w", err))
+		}
+	}
+	if c.outbox != nil {
+		if err := c.outbox.Shutdown(ctx); err != nil {
+			closeErr = errors.Join(closeErr, fmt.Errorf("shutdown outbox publisher: %w", err))
 		}
 	}
 	if c.lag != nil {

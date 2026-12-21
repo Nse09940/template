@@ -23,6 +23,7 @@ import (
 	"github.com/Nse09940/template/internal/consumer/tripcommands"
 	"github.com/Nse09940/template/internal/domain/trip"
 	"github.com/Nse09940/template/internal/infra/kafka"
+	"github.com/Nse09940/template/internal/infra/retry"
 	"github.com/Nse09940/template/internal/model"
 	"github.com/Nse09940/template/internal/usecase/trip/create"
 )
@@ -89,7 +90,13 @@ func TestKafkaCommandToDatabaseAndDLQ(t *testing.T) {
 	tp.RegisterSpanProcessor(recorder)
 	tracer := tp.Tracer("integration")
 	meter := noop.NewMeterProvider().Meter("integration")
-	producer, err := kafka.NewProducer(seeds, 3*time.Second, tracer, meter)
+	retries, err := retry.New(retry.Config{
+		MaxAttempts: 3, Initial: 100 * time.Millisecond, Max: time.Second, Multiplier: 2,
+	}, "integration", meter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	producer, err := kafka.NewProducer(seeds, 3*time.Second, time.Second, retries, tracer, meter)
 	if err != nil {
 		t.Fatal(err)
 	}

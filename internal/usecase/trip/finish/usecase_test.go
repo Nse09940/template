@@ -20,9 +20,9 @@ func TestFinish(t *testing.T) {
 	t.Parallel()
 	dbErr := errors.New("database failed")
 	for _, tt := range []struct {
-		name                                                string
-		status                                              trip.Status
-		fetchErr, updateErr, historyErr, commitErr, wantErr error
+		name                                                          string
+		status                                                        trip.Status
+		fetchErr, updateErr, historyErr, queueErr, commitErr, wantErr error
 	}{
 		{name: "success", status: trip.StatusActive},
 		{name: "completed", status: trip.StatusCompleted, wantErr: trip.ErrTripCompleted},
@@ -31,6 +31,7 @@ func TestFinish(t *testing.T) {
 		{name: "concurrent finish", status: trip.StatusActive, updateErr: trip.ErrTripNotFound, wantErr: trip.ErrTripCompleted},
 		{name: "update failure", status: trip.StatusActive, updateErr: dbErr, wantErr: dbErr},
 		{name: "history failure", status: trip.StatusActive, historyErr: dbErr, wantErr: dbErr},
+		{name: "outbox insert failure", status: trip.StatusActive, queueErr: dbErr, wantErr: dbErr},
 		{name: "commit failure", status: trip.StatusActive, commitErr: dbErr, wantErr: dbErr},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -39,16 +40,18 @@ func TestFinish(t *testing.T) {
 			repo := NewMocktripRepository(ctrl)
 			tx := NewMocktxManager(ctrl)
 			observer := NewMockobserver(ctrl)
-			publisher := NewMockpublisher(ctrl)
+			queue := NewMockeventQueue(ctrl)
 			updates := NewMockpositionUpdates(ctrl)
 			id := uuid.New()
-			ctx := context.Background()
+			ctx := t.Context()
+			txCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
 			committed := false
 			locked := true
 			lock := updates.EXPECT().Lock(ctx, id).Return(func() { locked = false }, nil)
 			repo.EXPECT().GetByID(gomock.Any(), id).Return(model.Trip{ID: id, Status: tt.status}, tt.fetchErr)
-			tx.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-				if err := fn(ctx); err != nil {
+			tx.EXPECT().Do(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, fn func(context.Context) error) error {
+				if err := fn(txCtx); err != nil {
 					return err
 				}
 				committed = tt.commitErr == nil
@@ -59,7 +62,17 @@ func TestFinish(t *testing.T) {
 					return model.Trip{ID: id, Status: trip.StatusCompleted, FinishedAt: &at}, tt.updateErr
 				})
 				if tt.updateErr == nil {
-					repo.EXPECT().InsertStatusHistory(gomock.Any(), id, gomock.Any(), trip.StatusCompleted, "trip finished", gomock.Any()).Return(tt.historyErr)
+					history := repo.EXPECT().InsertStatusHistory(txCtx, id, gomock.Any(), trip.StatusCompleted, "trip finished", gomock.Any()).Return(tt.historyErr)
+					if tt.historyErr == nil {
+						queue.EXPECT().EnqueueCompleted(txCtx, gomock.Cond(func(value model.Trip) bool {
+							return value.ID == id && value.Status == trip.StatusCompleted && value.FinishedAt != nil
+						})).DoAndReturn(func(context.Context, model.Trip) error {
+							if committed || !locked {
+								t.Error("event was queued outside the trip write")
+							}
+							return tt.queueErr
+						}).After(history)
+					}
 				}
 			}
 			if tt.wantErr == nil {
@@ -69,15 +82,8 @@ func TestFinish(t *testing.T) {
 					}
 				})
 				observer.EXPECT().Completed(ctx)
-				publisher.EXPECT().PublishCompleted(ctx, gomock.Cond(func(value model.Trip) bool {
-					return value.ID == id && value.Status == trip.StatusCompleted && value.FinishedAt != nil
-				})).Do(func(context.Context, model.Trip) {
-					if locked {
-						t.Error("Kafka call held the trip write lock")
-					}
-				})
 			}
-			got, err := finish.New(repo, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), observer, publisher, updates).Finish(ctx, id)
+			got, err := finish.New(repo, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), observer, queue, updates).Finish(ctx, id)
 			if locked {
 				t.Error("trip write was not released")
 			}

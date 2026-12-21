@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	pushv1 "github.com/Nse09940/template/internal/generated/push/v1"
+	"github.com/Nse09940/template/internal/infra/retry"
 	"github.com/Nse09940/template/internal/infra/telemetry"
 )
 
@@ -98,11 +99,24 @@ func newPushTestClient(t *testing.T, stub *pushServer, timeout time.Duration) *C
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &Client{conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout}
 	t.Cleanup(func() {
-		if err := client.Close(); err != nil {
+		if err := conn.Close(); err != nil {
 			t.Errorf("close push client: %v", err)
 		}
 	})
+	meter := noop.NewMeterProvider().Meter("test")
+	retries, err := retry.New(retry.Config{
+		MaxAttempts: 1, Initial: time.Millisecond, Max: time.Millisecond, Multiplier: 1,
+	}, "test", meter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := newClient(pushv1.NewPushServiceClient(conn), Config{
+		RequestTimeout: timeout, AttemptTimeout: timeout, RateRPS: 10, RateBurst: 4,
+		BreakerFailures: 5, BreakerOpen: time.Second, BreakerSuccesses: 1,
+	}, retries, meter)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return client
 }

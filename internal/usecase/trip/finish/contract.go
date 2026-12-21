@@ -20,9 +20,9 @@ type txManager interface {
 	Do(ctx context.Context, fn func(context.Context) error) error
 }
 type (
-	observer  interface{ Completed(context.Context) }
-	publisher interface {
-		PublishCompleted(ctx context.Context, trip model.Trip)
+	observer   interface{ Completed(context.Context) }
+	eventQueue interface {
+		EnqueueCompleted(ctx context.Context, trip model.Trip) error
 	}
 	positionUpdates interface {
 		Lock(ctx context.Context, id uuid.UUID) (release func(), err error)
