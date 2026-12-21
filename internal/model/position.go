@@ -13,6 +13,12 @@ type Position struct {
 	RecordedAt  time.Time
 }
 
+type PositionFilter struct {
+	From  *time.Time
+	To    *time.Time
+	Limit int32
+}
+
 type StaleTrip struct {
 	TripID   uuid.UUID
 	DriverID uuid.UUID

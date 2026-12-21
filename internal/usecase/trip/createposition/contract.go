@@ -26,3 +26,8 @@ type pendingRequests interface {
 type observer interface {
 	PositionSaved(context.Context)
 }
+
+type positionUpdates interface {
+	Lock(ctx context.Context, id uuid.UUID) (release func(), err error)
+	Publish(position model.Position)
+}

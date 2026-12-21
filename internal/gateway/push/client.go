@@ -1,108 +1,48 @@
 package push
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
-)
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
-var (
-	ErrTransport          = errors.New("push transport failure")
-	ErrClientResponse     = errors.New("push returned a client error")
-	ErrServerResponse     = errors.New("push returned a server error")
-	ErrUnexpectedResponse = errors.New("push returned an unexpected status")
+	pushv1 "github.com/Nse09940/template/internal/generated/push/v1"
 )
 
 type Client struct {
-	endpoint  string
-	http      *http.Client
-	transport *http.Transport
+	conn    *grpc.ClientConn
+	client  pushv1.PushServiceClient
+	timeout time.Duration
 }
 
-type requestPosition struct {
-	RequestID   uuid.UUID            `json:"request_id"`
-	RecipientID uuid.UUID            `json:"recipient_id"`
-	Kind        string               `json:"kind"`
-	Data        map[string]uuid.UUID `json:"data"`
-}
-
-func New(baseURL string, timeout time.Duration, tracerProvider trace.TracerProvider) (*Client, error) {
-	base, err := url.Parse(baseURL)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
-		base.User != nil || base.ForceQuery || base.RawQuery != "" || base.Fragment != "" {
-		return nil, errors.New("PUSH_HTTP_URL must be an HTTP(S) base URL without credentials, query or fragment")
-	}
-	if timeout <= 0 {
-		return nil, errors.New("PUSH_REQUEST_TIMEOUT must be positive")
-	}
-
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		ResponseHeaderTimeout: timeout,
-		IdleConnTimeout:       timeout,
-	}
-	instrumented := otelhttp.NewTransport(transport,
-		otelhttp.WithTracerProvider(tracerProvider),
-		otelhttp.WithPropagators(propagation.TraceContext{}),
-		otelhttp.WithSpanNameFormatter(func(string, *http.Request) string { return "POST /api/v1/push" }),
+func New(addr string, timeout time.Duration, interceptor grpc.UnaryClientInterceptor) (*Client, error) {
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(interceptor),
 	)
-	return &Client{
-		endpoint: base.JoinPath("api", "v1", "push").String(),
-		http: &http.Client{
-			Transport:     instrumented,
-			Timeout:       timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		transport: transport,
-	}, nil
+	if err != nil {
+		return nil, fmt.Errorf("create Push Service connection: %w", err)
+	}
+	return &Client{conn: conn, client: pushv1.NewPushServiceClient(conn), timeout: timeout}, nil
 }
 
 func (c *Client) RequestPosition(ctx context.Context, tripID, driverID uuid.UUID) error {
-	body, err := json.Marshal(requestPosition{
-		RequestID:   uuid.New(),
-		RecipientID: driverID,
-		Kind:        "REQUEST_POSITION",
-		Data:        map[string]uuid.UUID{"trip_id": tripID},
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	_, err := c.client.SendPush(ctx, &pushv1.SendPushRequest{
+		RequestId:   uuid.NewString(),
+		RecipientId: driverID.String(),
+		Kind:        pushv1.PushKind_PUSH_KIND_REQUEST_POSITION,
+		Data:        map[string]string{"trip_id": tripID.String()},
 	})
 	if err != nil {
-		return fmt.Errorf("encode request position command: %w", err)
+		return fmt.Errorf("request position from Push Service (%s): %w", status.Code(err), err)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("build request position command: %w", err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := c.http.Do(request)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrTransport, err)
-	}
-
-	// The status is sufficient. Drain a small response to reuse the connection.
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-	_ = response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusAccepted:
-		return nil
-	case response.StatusCode >= 400 && response.StatusCode < 500:
-		return fmt.Errorf("%w: HTTP %d", ErrClientResponse, response.StatusCode)
-	case response.StatusCode >= 500 && response.StatusCode < 600:
-		return fmt.Errorf("%w: HTTP %d", ErrServerResponse, response.StatusCode)
-	default:
-		return fmt.Errorf("%w: HTTP %d", ErrUnexpectedResponse, response.StatusCode)
-	}
+	return nil
 }
 
-func (c *Client) CloseIdleConnections() {
-	c.transport.CloseIdleConnections()
-}
+func (c *Client) Close() error { return c.conn.Close() }

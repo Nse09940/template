@@ -42,7 +42,7 @@ func TestListTripPositions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			u := NewMockusecase(gomock.NewController(t))
-			u.EXPECT().List(gomock.Any(), tripID).Return(tt.positions, tt.err)
+			u.EXPECT().List(gomock.Any(), tripID, model.PositionFilter{}).Return(tt.positions, tt.err)
 			handler := listpositions.New(u, slog.New(slog.DiscardHandler))
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/trips/"+tripID.String()+"/positions", nil)
 			res := httptest.NewRecorder()

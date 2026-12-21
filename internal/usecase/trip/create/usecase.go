@@ -30,17 +30,8 @@ func New(repository tripRepository, tx txManager, logger *slog.Logger, observer 
 }
 
 func (s *Usecase) Create(ctx context.Context, input model.CreateInput) (model.CreateResult, error) {
-	now := s.now().UTC().Truncate(time.Microsecond)
-	created := model.Trip{
-		ID:         uuid.New(),
-		UserID:     input.UserID,
-		DriverID:   input.DriverID,
-		StartPoint: input.StartPoint,
-		EndPoint:   input.EndPoint,
-		Price:      input.Price,
-		Status:     trip.StatusActive,
-		StartedAt:  now,
-	}
+	created := s.newTrip(input)
+	now := created.StartedAt
 	if err := created.Validate(); err != nil {
 		return model.CreateResult{}, err
 	}
@@ -106,18 +97,8 @@ func (s *Usecase) Create(ctx context.Context, input model.CreateInput) (model.Cr
 			}
 		}
 
-		if err := s.repository.Insert(txCtx, created); err != nil {
-			return fmt.Errorf("insert trip: %w", err)
-		}
-		if err := s.repository.InsertStatusHistory(
-			txCtx,
-			created.ID,
-			nil,
-			trip.StatusActive,
-			"trip created",
-			now,
-		); err != nil {
-			return fmt.Errorf("insert initial status history: %w", err)
+		if err := s.insertTrip(txCtx, created); err != nil {
+			return err
 		}
 		result = model.CreateResult{Trip: created}
 		return nil
@@ -127,8 +108,65 @@ func (s *Usecase) Create(ctx context.Context, input model.CreateInput) (model.Cr
 	}
 
 	if !result.Replayed {
-		s.observer.Created(ctx)
-		s.logger.InfoContext(ctx, "trip created", "trip_id", result.Trip.ID)
+		s.reportCreated(ctx, result.Trip.ID)
 	}
 	return result, nil
+}
+
+// CreateCommand creates a trip once per command ID. The return value reports a duplicate.
+func (s *Usecase) CreateCommand(ctx context.Context, commandID uuid.UUID, input model.CreateInput) (bool, error) {
+	if commandID == uuid.Nil {
+		return false, &trip.ValidationError{Field: "command_id", Message: "must be a non-empty UUID"}
+	}
+	created := s.newTrip(input)
+	var duplicate bool
+	err := s.txManager.Do(ctx, func(txCtx context.Context) error {
+		reserved, err := s.repository.ReserveCommand(txCtx, commandID, created.ID)
+		if err != nil {
+			return fmt.Errorf("reserve command ID: %w", err)
+		}
+		duplicate = !reserved
+		if duplicate {
+			return nil
+		}
+		if err := created.Validate(); err != nil {
+			return err
+		}
+		return s.insertTrip(txCtx, created)
+	})
+	if err != nil {
+		return false, fmt.Errorf("create trip from command transaction: %w", err)
+	}
+	if !duplicate {
+		s.reportCreated(ctx, created.ID)
+	}
+	return duplicate, nil
+}
+
+func (s *Usecase) newTrip(input model.CreateInput) model.Trip {
+	return model.Trip{
+		ID:         uuid.New(),
+		UserID:     input.UserID,
+		DriverID:   input.DriverID,
+		StartPoint: input.StartPoint,
+		EndPoint:   input.EndPoint,
+		Price:      input.Price,
+		Status:     trip.StatusActive,
+		StartedAt:  s.now().UTC().Truncate(time.Microsecond),
+	}
+}
+
+func (s *Usecase) insertTrip(ctx context.Context, created model.Trip) error {
+	if err := s.repository.Insert(ctx, created); err != nil {
+		return fmt.Errorf("insert trip: %w", err)
+	}
+	if err := s.repository.InsertStatusHistory(ctx, created.ID, nil, trip.StatusActive, "trip created", created.StartedAt); err != nil {
+		return fmt.Errorf("insert initial status history: %w", err)
+	}
+	return nil
+}
+
+func (s *Usecase) reportCreated(ctx context.Context, id uuid.UUID) {
+	s.observer.Created(ctx)
+	s.logger.InfoContext(ctx, "trip created", "trip_id", id)
 }

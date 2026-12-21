@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -51,15 +52,28 @@ func (r *Repository) InsertPosition(ctx context.Context, value model.Position) (
 	return value, nil
 }
 
-func (r *Repository) ListPositions(ctx context.Context, tripID uuid.UUID) ([]model.Position, error) {
-	const query = `
-		SELECT id, latitude, longitude, recorded_at
-		FROM trip_positions WHERE trip_id = $1
-		ORDER BY recorded_at, id`
+func (r *Repository) ListPositions(ctx context.Context, tripID uuid.UUID, filter model.PositionFilter) ([]model.Position, error) {
+	builder := statementBuilder.Select("id", "latitude", "longitude", "recorded_at").
+		From("trip_positions").
+		Where(sq.Eq{"trip_id": tripID}).
+		OrderBy("recorded_at", "id")
+	if filter.From != nil {
+		builder = builder.Where(sq.GtOrEq{"recorded_at": *filter.From})
+	}
+	if filter.To != nil {
+		builder = builder.Where(sq.LtOrEq{"recorded_at": *filter.To})
+	}
+	if filter.Limit > 0 {
+		builder = builder.Suffix("LIMIT ?", filter.Limit)
+	}
+	query, args, err := builder.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build list positions query: %w", err)
+	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
-	rows, err := r.executor(ctx).Query(queryCtx, query, tripID)
+	rows, err := r.executor(ctx).Query(queryCtx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query trip positions: %w", err)
 	}

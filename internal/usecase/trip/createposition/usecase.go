@@ -14,11 +14,12 @@ type Usecase struct {
 	txManager  txManager
 	pending    pendingRequests
 	observer   observer
+	updates    positionUpdates
 	now        func() time.Time
 }
 
-func New(repository tripRepository, tx txManager, pending pendingRequests, observer observer, now func() time.Time) *Usecase {
-	return &Usecase{repository: repository, txManager: tx, pending: pending, observer: observer, now: now}
+func New(repository tripRepository, tx txManager, pending pendingRequests, observer observer, updates positionUpdates, now func() time.Time) *Usecase {
+	return &Usecase{repository: repository, txManager: tx, pending: pending, observer: observer, updates: updates, now: now}
 }
 
 func (u *Usecase) Save(ctx context.Context, position model.Position) (model.Position, error) {
@@ -30,6 +31,21 @@ func (u *Usecase) Save(ctx context.Context, position model.Position) (model.Posi
 	}
 	position.RecordedAt = position.RecordedAt.UTC().Truncate(time.Microsecond)
 
+	saved, err := u.saveAndNotify(ctx, position)
+	if err != nil {
+		return model.Position{}, err
+	}
+	u.pending.Cancel(position.TripID)
+	u.observer.PositionSaved(ctx)
+	return saved, nil
+}
+
+func (u *Usecase) saveAndNotify(ctx context.Context, position model.Position) (model.Position, error) {
+	release, err := u.updates.Lock(ctx, position.TripID)
+	if err != nil {
+		return model.Position{}, fmt.Errorf("wait to save trip position: %w", err)
+	}
+	defer release()
 	var saved model.Position
 	if err := u.txManager.Do(ctx, func(txCtx context.Context) error {
 		// Updating the active trip first serializes acceptance with trip completion.
@@ -46,7 +62,6 @@ func (u *Usecase) Save(ctx context.Context, position model.Position) (model.Posi
 		return model.Position{}, fmt.Errorf("save trip position transaction: %w", err)
 	}
 
-	u.pending.Cancel(position.TripID)
-	u.observer.PositionSaved(ctx)
+	u.updates.Publish(saved)
 	return saved, nil
 }

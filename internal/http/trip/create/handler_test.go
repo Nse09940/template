@@ -1,6 +1,7 @@
 package create_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -133,7 +134,13 @@ func TestCreateTripRejectsInvalidBodies(t *testing.T) {
 		},
 	}
 
-	handler := create.New(NewMockusecase(gomock.NewController(t)), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	u := NewMockusecase(gomock.NewController(t))
+	u.EXPECT().Create(gomock.Any(), gomock.Cond(func(input model.CreateInput) bool {
+		return input.StartPoint.Latitude == 91
+	})).DoAndReturn(func(_ context.Context, input model.CreateInput) (model.CreateResult, error) {
+		return model.CreateResult{}, input.StartPoint.Validate("start_point")
+	})
+	handler := create.New(u, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

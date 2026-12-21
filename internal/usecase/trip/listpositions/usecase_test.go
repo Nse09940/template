@@ -33,9 +33,9 @@ func TestListPositions(t *testing.T) {
 			get := repo.EXPECT().GetByID(ctx, tripID).
 				Return(model.Trip{ID: tripID, Status: trip.StatusCompleted}, tt.getErr)
 			if tt.getErr == nil {
-				repo.EXPECT().ListPositions(ctx, tripID).After(get).Return(positions, tt.listErr)
+				repo.EXPECT().ListPositions(ctx, tripID, model.PositionFilter{}).After(get).Return(positions, tt.listErr)
 			}
-			response, err := listpositions.New(repo).List(ctx, tripID)
+			response, err := listpositions.New(repo).List(ctx, tripID, model.PositionFilter{})
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error=%v, want %v", err, tt.wantErr)
 			}
