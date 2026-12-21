@@ -19,10 +19,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/Nse09940/template/internal/domain/trip"
+	"github.com/Nse09940/template/internal/gateway/tripevents"
 	"github.com/Nse09940/template/internal/infra/postgres/transaction"
 	"github.com/Nse09940/template/internal/model"
+	outboxrepo "github.com/Nse09940/template/internal/repository/outbox"
 	repository "github.com/Nse09940/template/internal/repository/trip"
 	"github.com/Nse09940/template/internal/usecase/trip/create"
 	"github.com/Nse09940/template/internal/usecase/trip/finish"
@@ -36,6 +39,8 @@ type database struct {
 	tx       *transaction.TxManager
 	logger   *slog.Logger
 	observer *businessObserver
+	outbox   *outboxrepo.Repository
+	events   *tripevents.Producer
 }
 
 type businessObserver struct {
@@ -43,9 +48,7 @@ type businessObserver struct {
 	completed atomic.Int64
 }
 
-func (o *businessObserver) Created(context.Context)                    { o.created.Add(1) }
-func (*businessObserver) PublishCompleted(context.Context, model.Trip) {}
-
+func (o *businessObserver) Created(context.Context)   { o.created.Add(1) }
 func (o *businessObserver) Completed(context.Context) { o.completed.Add(1) }
 
 func newDatabase(t *testing.T) database {
@@ -76,10 +79,16 @@ func newDatabase(t *testing.T) database {
 	pool := schemaPool(t, ctx, dsn, schema)
 	applyMigrations(t, ctx, pool)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	outbox := outboxrepo.New(pool, 3*time.Second)
+	events, err := tripevents.New(nil, outbox, "trip.events.v1", logger, noop.NewMeterProvider().Meter("integration"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return database{
 		pool: pool, repo: repository.NewRepository(pool, 3*time.Second),
 		tx:     transaction.NewTxManager(pool, 3*time.Second, logger),
 		logger: logger, observer: &businessObserver{},
+		outbox: outbox, events: events,
 	}
 }
 
@@ -390,7 +399,7 @@ func TestConcurrentFinishesCommitOneTransition(t *testing.T) {
 	for range 2 {
 		// Separate service instances still contend on the PostgreSQL row.
 		streams := positionstream.New(get.New(db.repo), 4)
-		usecase := finish.New(db.repo, db.tx, db.logger, db.observer, db.observer, streams)
+		usecase := finish.New(db.repo, db.tx, db.logger, db.observer, db.events, streams)
 		go func() {
 			<-start
 			_, err := usecase.Finish(t.Context(), value.ID)
@@ -409,4 +418,11 @@ func TestConcurrentFinishesCommitOneTransition(t *testing.T) {
 		t.Fatalf("completed counter = %d, want 1", db.observer.completed.Load())
 	}
 	assertRowCounts(t, db.pool, 1, 2, 0)
+	var count int
+	err := db.pool.QueryRow(t.Context(), `
+		SELECT count(*) FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'trip.completed'
+		  AND (payload->>'trip_id')::uuid = $1 AND published_at IS NULL`, value.ID).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("completed trip events = %d, %v, want exactly one pending event", count, err)
+	}
 }

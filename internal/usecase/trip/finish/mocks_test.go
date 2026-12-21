@@ -162,40 +162,42 @@ func (mr *MockobserverMockRecorder) Completed(arg0 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Completed", reflect.TypeOf((*Mockobserver)(nil).Completed), arg0)
 }
 
-// Mockpublisher is a mock of publisher interface.
-type Mockpublisher struct {
+// MockeventQueue is a mock of eventQueue interface.
+type MockeventQueue struct {
 	ctrl     *gomock.Controller
-	recorder *MockpublisherMockRecorder
+	recorder *MockeventQueueMockRecorder
 	isgomock struct{}
 }
 
-// MockpublisherMockRecorder is the mock recorder for Mockpublisher.
-type MockpublisherMockRecorder struct {
-	mock *Mockpublisher
+// MockeventQueueMockRecorder is the mock recorder for MockeventQueue.
+type MockeventQueueMockRecorder struct {
+	mock *MockeventQueue
 }
 
-// NewMockpublisher creates a new mock instance.
-func NewMockpublisher(ctrl *gomock.Controller) *Mockpublisher {
-	mock := &Mockpublisher{ctrl: ctrl}
-	mock.recorder = &MockpublisherMockRecorder{mock}
+// NewMockeventQueue creates a new mock instance.
+func NewMockeventQueue(ctrl *gomock.Controller) *MockeventQueue {
+	mock := &MockeventQueue{ctrl: ctrl}
+	mock.recorder = &MockeventQueueMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *Mockpublisher) EXPECT() *MockpublisherMockRecorder {
+func (m *MockeventQueue) EXPECT() *MockeventQueueMockRecorder {
 	return m.recorder
 }
 
-// PublishCompleted mocks base method.
-func (m *Mockpublisher) PublishCompleted(ctx context.Context, arg1 model.Trip) {
+// EnqueueCompleted mocks base method.
+func (m *MockeventQueue) EnqueueCompleted(ctx context.Context, arg1 model.Trip) error {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "PublishCompleted", ctx, arg1)
+	ret := m.ctrl.Call(m, "EnqueueCompleted", ctx, arg1)
+	ret0, _ := ret[0].(error)
+	return ret0
 }
 
-// PublishCompleted indicates an expected call of PublishCompleted.
-func (mr *MockpublisherMockRecorder) PublishCompleted(ctx, arg1 any) *gomock.Call {
+// EnqueueCompleted indicates an expected call of EnqueueCompleted.
+func (mr *MockeventQueueMockRecorder) EnqueueCompleted(ctx, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishCompleted", reflect.TypeOf((*Mockpublisher)(nil).PublishCompleted), ctx, arg1)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnqueueCompleted", reflect.TypeOf((*MockeventQueue)(nil).EnqueueCompleted), ctx, arg1)
 }
 
 // MockpositionUpdates is a mock of positionUpdates interface.

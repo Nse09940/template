@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -77,15 +78,21 @@ func (c *Consumer) run(pollCtx, workCtx context.Context) {
 }
 
 func (c *Consumer) consume(pollCtx, workCtx context.Context) error {
-	client, err := kgo.NewClient(c.options...)
+	clientCtx, cancelClient := context.WithCancel(workCtx)
+	options := append(slices.Clone(c.options), kgo.WithContext(clientCtx))
+	client, err := kgo.NewClient(options...)
 	if err != nil {
+		cancelClient()
 		return fmt.Errorf("create Kafka consumer: %w", err)
 	}
 	defer func() {
 		leaveCtx, cancel := context.WithTimeout(workCtx, c.timeout)
-		defer cancel()
 		_ = client.LeaveGroupContext(leaveCtx)
-		client.Close()
+		cancel()
+		// JoinGroup and SyncGroup use the client's context. Cancel it after
+		// the final commit and bounded leave, so Close cannot wait on a stuck join.
+		cancelClient()
+		client.CloseAllowingRebalance()
 	}()
 
 	for pollCtx.Err() == nil {

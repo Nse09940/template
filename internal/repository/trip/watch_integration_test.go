@@ -47,7 +47,7 @@ func TestWatchCommittedPositionsFromHTTPAndGRPC(t *testing.T) {
 	hub := positionstream.New(lookup, 4)
 	observer := &positionObserver{}
 	add := createposition.New(db.repo, db.tx, observer, observer, hub, time.Now)
-	finishTrip := finish.New(db.repo, db.tx, db.logger, db.observer, db.observer, hub)
+	finishTrip := finish.New(db.repo, db.tx, db.logger, db.observer, db.events, hub)
 	watch := watchpositions.New(hub, time.Second, db.logger)
 	server := grpc.NewServer()
 	tripv1.RegisterTripServiceServer(server, rpctrip.New(db.logger, nil, lookup, finishTrip, add, nil, watch))

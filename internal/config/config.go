@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Nse09940/template/internal/infra/retry"
 )
 
 type Config struct {
@@ -33,14 +35,27 @@ type Config struct {
 	PositionStreamDrain   time.Duration
 	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
+	PushAttemptTimeout    time.Duration
+	PushRetry             retry.Config
+	PushRateRPS           float64
+	PushRateBurst         int
+	PushBreakerFailures   int
+	PushBreakerOpen       time.Duration
+	PushBreakerSuccesses  int
 
 	BrokerBrokers        []string
 	BrokerRequestTimeout time.Duration
+	BrokerAttemptTimeout time.Duration
+	BrokerRetry          retry.Config
 	TripEventsTopic      string
 	TripCommandsTopic    string
 	TripCommandsDLQTopic string
 	ConsumerGroup        string
 	ConsumerWorkers      int
+
+	OutboxPollInterval time.Duration
+	OutboxBatchSize    int
+	OutboxTxTimeout    time.Duration
 }
 
 func Load() (Config, error) {
@@ -102,6 +117,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if err := cfg.loadBroker(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.loadPushResilience(); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.loadDelivery(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
